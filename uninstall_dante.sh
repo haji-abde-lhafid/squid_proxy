@@ -22,7 +22,10 @@ uninstall_dante() {
         fi
         systemctl stop "$service_name" >/dev/null 2>&1
         systemctl disable "$service_name" >/dev/null 2>&1
-        pkill -9 -f "sockd|danted" 2>/dev/null || true
+        local proc
+        for proc in sockd danted; do
+            pkill -9 -x "$proc" 2>/dev/null || true
+        done
         
         print_info "Removing packages..."
         if [[ "$PKG_MANAGER" == "apt" ]]; then

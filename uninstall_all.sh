@@ -19,7 +19,10 @@ uninstall_all_proxies() {
     systemctl disable squid microsocks danted dante-server sockd dante 3proxy >/dev/null 2>&1 || true
 
     print_info "Killing lingering processes on ports 8888, 1080, 3128..."
-    pkill -9 -f "squid|microsocks|sockd|danted|3proxy" 2>/dev/null || true
+    local proc
+    for proc in squid microsocks sockd danted 3proxy; do
+        pkill -9 -x "$proc" 2>/dev/null || true
+    done
     if command -v fuser &>/dev/null; then
         fuser -k 8888/tcp 1080/tcp 3128/tcp >/dev/null 2>&1 || true
     fi

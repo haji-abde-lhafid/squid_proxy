@@ -18,7 +18,7 @@ uninstall_squid() {
         print_info "Stopping and disabling Squid service..."
         systemctl stop squid >/dev/null 2>&1
         systemctl disable squid >/dev/null 2>&1
-        pkill -9 -f squid 2>/dev/null || true
+        pkill -9 -x squid 2>/dev/null || true
         
         print_info "Removing packages..."
         if [[ "$PKG_MANAGER" == "apt" ]]; then

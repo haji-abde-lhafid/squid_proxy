@@ -30,20 +30,42 @@ install_microsocks() {
 
     print_info "Downloading and building MicroSocks from source..."
     local tmp_dir
-    tmp_dir=$(mktemp -d)
-    git clone --depth 1 https://github.com/rofl0r/microsocks.git "$tmp_dir/microsocks" >/dev/null 2>&1 || {
-        curl -sSL https://github.com/rofl0r/microsocks/archive/refs/heads/master.tar.gz | tar -xz -C "$tmp_dir"
-        mv "$tmp_dir"/microsocks-* "$tmp_dir/microsocks" 2>/dev/null || true
+    tmp_dir=$(mktemp -d) || {
+        print_error "Failed to create temporary build directory."
+        return 1
     }
 
-    cd "$tmp_dir/microsocks"
-    make clean >/dev/null 2>&1 || true
-    make -j"$(nproc 2>/dev/null || echo 2)" >/dev/null 2>&1
-    make install >/dev/null 2>&1 || cp microsocks /usr/local/bin/microsocks
-    chmod +x /usr/local/bin/microsocks
+    if ! git clone --depth 1 https://github.com/rofl0r/microsocks.git "$tmp_dir/microsocks" >/dev/null 2>&1; then
+        if ! curl -fsSL https://github.com/rofl0r/microsocks/archive/refs/heads/master.tar.gz | tar -xz -C "$tmp_dir"; then
+            print_error "Failed to download MicroSocks source code."
+            rm -rf "$tmp_dir"
+            return 1
+        fi
+        mv "$tmp_dir"/microsocks-* "$tmp_dir/microsocks" 2>/dev/null || true
+    fi
+
+    if [[ ! -d "$tmp_dir/microsocks" ]]; then
+        print_error "MicroSocks source directory not found after download."
+        rm -rf "$tmp_dir"
+        return 1
+    fi
+
+    if ! (
+        cd "$tmp_dir/microsocks" || exit 1
+        make clean >/dev/null 2>&1 || true
+        make -j"$(nproc 2>/dev/null || echo 2)" >/dev/null 2>&1 || exit 1
+        if ! make install >/dev/null 2>&1; then
+            cp microsocks /usr/local/bin/microsocks || exit 1
+        fi
+        [[ -f /usr/local/bin/microsocks ]] || cp microsocks /usr/local/bin/microsocks || exit 1
+        chmod +x /usr/local/bin/microsocks || exit 1
+    ); then
+        print_error "Failed to build or install MicroSocks binary."
+        rm -rf "$tmp_dir"
+        return 1
+    fi
 
     rm -rf "$tmp_dir"
-    cd - >/dev/null
 
     print_info "Creating MicroSocks systemd service (/etc/systemd/system/microsocks.service)..."
     local exec_cmd="/usr/local/bin/microsocks -i 0.0.0.0 -p ${SOCKS_PORT}"
@@ -71,7 +93,10 @@ EOF
     print_info "Stopping any conflicting proxy daemons on port ${SOCKS_PORT}..."
     systemctl stop danted dante-server sockd dante microsocks 3proxy >/dev/null 2>&1 || true
     systemctl disable danted dante-server sockd dante >/dev/null 2>&1 || true
-    pkill -9 -f "sockd|danted|microsocks|3proxy" 2>/dev/null || true
+    local proc
+    for proc in sockd danted microsocks 3proxy; do
+        pkill -9 -x "$proc" 2>/dev/null || true
+    done
     if command -v fuser &>/dev/null; then
         fuser -k "${SOCKS_PORT}/tcp" >/dev/null 2>&1 || true
     fi
@@ -94,12 +119,13 @@ EOF
     else
         print_error "Failed to start MicroSocks service."
         journalctl -u microsocks --no-pager -n 20 2>/dev/null || true
+        return 1
     fi
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     auth_req="true"
-    if [[ "$1" == "--no-auth" ]]; then
+    if [[ "$1" == "--no-auth" || "$1" == "false" ]]; then
         auth_req="false"
     fi
     install_microsocks "$auth_req"

@@ -335,7 +335,10 @@ EOF
 
     systemctl stop danted dante-server sockd dante microsocks 3proxy >/dev/null 2>&1 || true
     systemctl disable danted dante-server sockd dante >/dev/null 2>&1 || true
-    pkill -9 -f "sockd|danted|microsocks|3proxy" 2>/dev/null || true
+    local proc
+    for proc in sockd danted microsocks 3proxy; do
+        pkill -9 -x "$proc" 2>/dev/null || true
+    done
     if command -v fuser &>/dev/null; then
         fuser -k "${SOCKS_PORT}/tcp" >/dev/null 2>&1 || true
     fi
@@ -394,7 +397,10 @@ uninstall_all() {
     systemctl disable squid microsocks danted dante-server sockd dante 3proxy >/dev/null 2>&1 || true
 
     print_info "Killing lingering processes on ports 8888, 1080, 3128..."
-    pkill -9 -f "squid|microsocks|sockd|danted|3proxy" 2>/dev/null || true
+    local proc
+    for proc in squid microsocks sockd danted 3proxy; do
+        pkill -9 -x "$proc" 2>/dev/null || true
+    done
     if command -v fuser &>/dev/null; then
         fuser -k 8888/tcp 1080/tcp 3128/tcp >/dev/null 2>&1 || true
     fi

@@ -78,7 +78,10 @@ repair_microsocks() {
         print_warning "Port 1080 is currently occupied by: $active_proc"
         print_info "Clearing port 1080 occupancy..."
         systemctl stop danted dante-server sockd dante 3proxy >/dev/null 2>&1 || true
-        pkill -9 -f "sockd|danted|3proxy" 2>/dev/null || true
+        local proc
+        for proc in sockd danted 3proxy; do
+            pkill -9 -x "$proc" 2>/dev/null || true
+        done
         if command -v fuser &>/dev/null; then
             fuser -k 1080/tcp >/dev/null 2>&1 || true
         fi

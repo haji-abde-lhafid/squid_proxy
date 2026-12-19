@@ -17,7 +17,7 @@ uninstall_microsocks() {
     print_info "Stopping and disabling MicroSocks service..."
     systemctl stop microsocks >/dev/null 2>&1 || true
     systemctl disable microsocks >/dev/null 2>&1 || true
-    pkill -9 -f microsocks 2>/dev/null || true
+    pkill -9 -x microsocks 2>/dev/null || true
     
     print_info "Removing MicroSocks binary & systemd service..."
     rm -f /usr/local/bin/microsocks /usr/bin/microsocks

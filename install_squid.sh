@@ -206,7 +206,7 @@ install_squid() {
 # Allow script to be run directly or sourced
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     auth_req="true"
-    if [[ "$1" == "--no-auth" ]]; then
+    if [[ "$1" == "--no-auth" || "$1" == "false" ]]; then
         auth_req="false"
     fi
     install_squid "$auth_req"
