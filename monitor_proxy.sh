@@ -47,7 +47,20 @@ monitor_proxy() {
         
         # SOCKS5 (MicroSocks / Dante) Stats
         echo -e "\n${BOLD}--- MicroSocks SOCKS5 Proxy ---${NC}"
-        if systemctl is-active microsocks &>/dev/null; then
+        local ms_units
+        ms_units=$(systemctl list-units --type=service --state=active --no-legend 'microsocks@*.service' 2>/dev/null | awk '{print $1}')
+        if [[ -n "$ms_units" ]]; then
+            local socks_conn=$(ss -tn state established '( sport = :1080 )' | wc -l)
+            socks_conn=$((socks_conn - 1))
+            [[ $socks_conn -lt 0 ]] && socks_conn=0
+            local ms_ips
+            ms_ips=$(echo "$ms_units" | sed 's/^microsocks@//; s/\.service$//' | tr '\n' ' ')
+            local ms_count
+            ms_count=$(echo "$ms_units" | wc -l)
+            echo -e "Active Connections: $socks_conn"
+            echo -e "Bound IPs (${ms_count})     : ${ms_ips}"
+            echo -e "Status: ${GREEN}Running (${ms_count} IPs)${NC}"
+        elif systemctl is-active microsocks &>/dev/null; then
             local socks_conn=$(ss -tn state established '( sport = :1080 )' | wc -l)
             socks_conn=$((socks_conn - 1))
             [[ $socks_conn -lt 0 ]] && socks_conn=0

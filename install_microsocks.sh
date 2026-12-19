@@ -7,6 +7,7 @@
 
 source "$(dirname "$0")/common.sh" 2>/dev/null || true
 source "$(dirname "$0")/system_utils.sh" 2>/dev/null || true
+source "$(dirname "$0")/network_utils.sh" 2>/dev/null || true
 
 SOCKS_PORT="1080"
 DEFAULT_USER="rooot"
@@ -19,6 +20,10 @@ install_microsocks() {
     
     check_root
     detect_system
+    if declare -F detect_default_interface &>/dev/null && declare -F detect_all_ips &>/dev/null; then
+        detect_default_interface
+        detect_all_ips
+    fi
 
     print_info "Installing build dependencies..."
     if [[ "$PKG_MANAGER" == "apt" ]]; then
@@ -67,14 +72,90 @@ install_microsocks() {
 
     rm -rf "$tmp_dir"
 
-    print_info "Creating MicroSocks systemd service (/etc/systemd/system/microsocks.service)..."
-    local exec_cmd="/usr/local/bin/microsocks -i 0.0.0.0 -p ${SOCKS_PORT}"
-    
-    if [[ "$auth" == "true" ]]; then
-        exec_cmd="/usr/local/bin/microsocks -i 0.0.0.0 -p ${SOCKS_PORT} -u ${DEFAULT_USER} -P ${DEFAULT_PASS}"
+    print_info "Stopping any conflicting proxy daemons on port ${SOCKS_PORT}..."
+    local existing_unit
+    while IFS= read -r existing_unit; do
+        [[ -n "$existing_unit" ]] || continue
+        systemctl stop "$existing_unit" >/dev/null 2>&1 || true
+        systemctl disable "$existing_unit" >/dev/null 2>&1 || true
+    done < <(systemctl list-units --all --no-legend 'microsocks@*.service' 2>/dev/null | awk '{print $1}')
+    systemctl stop danted dante-server sockd dante microsocks 3proxy >/dev/null 2>&1 || true
+    systemctl disable danted dante-server sockd dante microsocks >/dev/null 2>&1 || true
+    local proc
+    for proc in sockd danted microsocks 3proxy; do
+        pkill -9 -x "$proc" 2>/dev/null || true
+    done
+    if command -v fuser &>/dev/null; then
+        fuser -k "${SOCKS_PORT}/tcp" >/dev/null 2>&1 || true
     fi
+    sleep 1
 
-    cat > /etc/systemd/system/microsocks.service << EOF
+    if [[ ${#ALL_IPV4[@]} -gt 0 ]]; then
+        print_info "Creating MicroSocks per-IP template service (/etc/systemd/system/microsocks@.service)..."
+        rm -f /etc/systemd/system/microsocks.service
+
+        local exec_cmd="/usr/local/bin/microsocks -i %i -b %i -p ${SOCKS_PORT}"
+        if [[ "$auth" == "true" ]]; then
+            exec_cmd="/usr/local/bin/microsocks -i %i -b %i -p ${SOCKS_PORT} -u ${DEFAULT_USER} -P ${DEFAULT_PASS}"
+        fi
+
+        cat > /etc/systemd/system/microsocks@.service << EOF
+[Unit]
+Description=MicroSocks SOCKS5 Proxy Server on %i
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=${exec_cmd}
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+        systemctl daemon-reload
+
+        local ip
+        local -a failed_ips=()
+        for ip in "${ALL_IPV4[@]}"; do
+            print_info "Starting MicroSocks IP passthrough: ${ip}:${SOCKS_PORT} -> ${ip}"
+            systemctl enable "microsocks@${ip}" >/dev/null 2>&1 || true
+            systemctl restart "microsocks@${ip}" >/dev/null 2>&1 || true
+            if ! systemctl is-active "microsocks@${ip}" &>/dev/null; then
+                failed_ips+=("$ip")
+            fi
+        done
+
+        # Firewall
+        configure_firewall "$SOCKS_PORT"
+
+        if [[ ${#failed_ips[@]} -eq 0 ]]; then
+            print_success "MicroSocks SOCKS5 Proxy installed on ${#ALL_IPV4[@]} IP(s) with matching outgoing IP!"
+            print_info "IPs      : ${ALL_IPV4[*]}"
+            print_info "Port     : ${SOCKS_PORT}"
+            if [[ "$auth" == "true" ]]; then
+                print_info "Username : ${DEFAULT_USER}"
+                print_info "Password : ${DEFAULT_PASS}"
+            fi
+        else
+            print_error "Failed to start MicroSocks on IP(s): ${failed_ips[*]}"
+            for ip in "${failed_ips[@]}"; do
+                journalctl -u "microsocks@${ip}" --no-pager -n 15 2>/dev/null || true
+            done
+            return 1
+        fi
+    else
+        print_info "Creating MicroSocks systemd service (/etc/systemd/system/microsocks.service)..."
+        rm -f /etc/systemd/system/microsocks@.service
+
+        local exec_cmd="/usr/local/bin/microsocks -i 0.0.0.0 -p ${SOCKS_PORT}"
+        if [[ "$auth" == "true" ]]; then
+            exec_cmd="/usr/local/bin/microsocks -i 0.0.0.0 -p ${SOCKS_PORT} -u ${DEFAULT_USER} -P ${DEFAULT_PASS}"
+        fi
+
+        cat > /etc/systemd/system/microsocks.service << EOF
 [Unit]
 Description=MicroSocks SOCKS5 Proxy Server
 After=network.target
@@ -90,36 +171,25 @@ LimitNOFILE=65535
 WantedBy=multi-user.target
 EOF
 
-    print_info "Stopping any conflicting proxy daemons on port ${SOCKS_PORT}..."
-    systemctl stop danted dante-server sockd dante microsocks 3proxy >/dev/null 2>&1 || true
-    systemctl disable danted dante-server sockd dante >/dev/null 2>&1 || true
-    local proc
-    for proc in sockd danted microsocks 3proxy; do
-        pkill -9 -x "$proc" 2>/dev/null || true
-    done
-    if command -v fuser &>/dev/null; then
-        fuser -k "${SOCKS_PORT}/tcp" >/dev/null 2>&1 || true
-    fi
-    sleep 1
+        systemctl daemon-reload
+        systemctl enable microsocks >/dev/null 2>&1 || true
+        systemctl restart microsocks >/dev/null 2>&1 || true
 
-    systemctl daemon-reload
-    systemctl enable microsocks >/dev/null 2>&1 || true
-    systemctl restart microsocks >/dev/null 2>&1 || true
+        # Firewall
+        configure_firewall "$SOCKS_PORT"
 
-    # Firewall
-    configure_firewall "$SOCKS_PORT"
-
-    if systemctl is-active microsocks &>/dev/null; then
-        print_success "MicroSocks SOCKS5 Proxy installed and started successfully!"
-        print_info "Port     : ${SOCKS_PORT}"
-        if [[ "$auth" == "true" ]]; then
-            print_info "Username : ${DEFAULT_USER}"
-            print_info "Password : ${DEFAULT_PASS}"
+        if systemctl is-active microsocks &>/dev/null; then
+            print_success "MicroSocks SOCKS5 Proxy installed and started successfully!"
+            print_info "Port     : ${SOCKS_PORT}"
+            if [[ "$auth" == "true" ]]; then
+                print_info "Username : ${DEFAULT_USER}"
+                print_info "Password : ${DEFAULT_PASS}"
+            fi
+        else
+            print_error "Failed to start MicroSocks service."
+            journalctl -u microsocks --no-pager -n 20 2>/dev/null || true
+            return 1
         fi
-    else
-        print_error "Failed to start MicroSocks service."
-        journalctl -u microsocks --no-pager -n 20 2>/dev/null || true
-        return 1
     fi
 }
 

@@ -50,17 +50,28 @@ detect_primary_ip() {
     fi
 }
 
-# Detect all IPv4 addresses
+# Detect all global IPv4 addresses on the default interface
 detect_all_ips() {
+    if [[ -z "$DEFAULT_INTERFACE" ]]; then
+        detect_default_interface
+    fi
+
     local ips
-    ips=$(ip -4 addr show | grep -oP '(?<=inet\s)\d+(\.\d+){3}' | grep -v '127.0.0.1')
+    ips=$(ip -4 -o addr show dev "$DEFAULT_INTERFACE" scope global 2>/dev/null \
+        | awk '{print $4}' | cut -d'/' -f1 | awk '!seen[$0]++')
     
     ALL_IPV4=()
+    local ip
     for ip in $ips; do
-        ALL_IPV4+=("$ip")
+        if is_valid_ipv4 "$ip"; then
+            ALL_IPV4+=("$ip")
+        fi
     done
     
-    print_info "Found ${#ALL_IPV4[@]} IPv4 addresses."
+    print_info "Found ${#ALL_IPV4[@]} global IPv4 address(es) on ${DEFAULT_INTERFACE}."
+    if [[ ${#ALL_IPV4[@]} -gt 0 ]]; then
+        print_info "IPs: ${ALL_IPV4[*]}"
+    fi
 }
 
 # Check IPv6 support

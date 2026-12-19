@@ -116,11 +116,25 @@ http_access allow all
 EOF
     fi
 
-    # Ports
-    echo "# Port Bindings" >> "$config_file"
-    echo "http_port 0.0.0.0:8888" >> "$config_file"
-    if [[ "$HAS_IPV6" == "true" ]]; then
-        echo "http_port [::0]:8888" >> "$config_file"
+    # Ports & Per-IP Outgoing Routing (same incoming IP = same outgoing IP)
+    if [[ ${#ALL_IPV4[@]} -gt 0 ]]; then
+        echo "# Port Bindings & Per-IP Outgoing Routing" >> "$config_file"
+        local ip safe_ip
+        for ip in "${ALL_IPV4[@]}"; do
+            safe_ip="${ip//./_}"
+            {
+                echo "http_port ${ip}:8888 name=port_${safe_ip}"
+                echo "acl ip_${safe_ip} myportname port_${safe_ip}"
+                echo "tcp_outgoing_address ${ip} ip_${safe_ip}"
+            } >> "$config_file"
+            print_info "Configured HTTP IP passthrough: ${ip}:8888 -> ${ip}"
+        done
+    else
+        echo "# Port Bindings" >> "$config_file"
+        echo "http_port 0.0.0.0:8888" >> "$config_file"
+        if [[ "$HAS_IPV6" == "true" ]]; then
+            echo "http_port [::0]:8888" >> "$config_file"
+        fi
     fi
     
     # Refresh Patterns

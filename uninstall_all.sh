@@ -15,6 +15,12 @@ uninstall_all_proxies() {
     detect_system
 
     print_info "Stopping all proxy services..."
+    local unit
+    while IFS= read -r unit; do
+        [[ -n "$unit" ]] || continue
+        systemctl stop "$unit" >/dev/null 2>&1 || true
+        systemctl disable "$unit" >/dev/null 2>&1 || true
+    done < <(systemctl list-units --all --no-legend 'microsocks@*.service' 2>/dev/null | awk '{print $1}')
     systemctl stop squid microsocks danted dante-server sockd dante 3proxy >/dev/null 2>&1 || true
     systemctl disable squid microsocks danted dante-server sockd dante 3proxy >/dev/null 2>&1 || true
 
@@ -38,7 +44,8 @@ uninstall_all_proxies() {
     print_info "Removing proxy binaries, configurations, logs, and caches..."
     rm -rf /etc/squid /var/log/squid /var/spool/squid
     rm -f /usr/local/bin/microsocks /usr/bin/microsocks
-    rm -f /etc/systemd/system/microsocks.service
+    rm -f /etc/systemd/system/microsocks.service /etc/systemd/system/microsocks@.service
+    rm -f /etc/systemd/system/multi-user.target.wants/microsocks@*.service
     rm -f /etc/sockd.conf /etc/danted.conf /etc/pam.d/sockd /etc/pam.d/danted /var/log/danted.log /var/run/danted
     rm -f /etc/sysctl.d/99-proxy-performance.conf /etc/sysctl.d/99-proxy-optimize.conf
     

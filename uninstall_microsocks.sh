@@ -14,14 +14,21 @@ uninstall_microsocks() {
     check_root
     detect_system
     
-    print_info "Stopping and disabling MicroSocks service..."
+    print_info "Stopping and disabling MicroSocks service(s)..."
+    local unit
+    while IFS= read -r unit; do
+        [[ -n "$unit" ]] || continue
+        systemctl stop "$unit" >/dev/null 2>&1 || true
+        systemctl disable "$unit" >/dev/null 2>&1 || true
+    done < <(systemctl list-units --all --no-legend 'microsocks@*.service' 2>/dev/null | awk '{print $1}')
     systemctl stop microsocks >/dev/null 2>&1 || true
     systemctl disable microsocks >/dev/null 2>&1 || true
     pkill -9 -x microsocks 2>/dev/null || true
     
-    print_info "Removing MicroSocks binary & systemd service..."
+    print_info "Removing MicroSocks binary & systemd service(s)..."
     rm -f /usr/local/bin/microsocks /usr/bin/microsocks
-    rm -f /etc/systemd/system/microsocks.service
+    rm -f /etc/systemd/system/microsocks.service /etc/systemd/system/microsocks@.service
+    rm -f /etc/systemd/system/multi-user.target.wants/microsocks@*.service
     systemctl daemon-reload
     
     # Close port 1080
