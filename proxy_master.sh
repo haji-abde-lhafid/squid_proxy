@@ -297,7 +297,7 @@ request_header_access Keep-Alive allow all
 request_header_access User-Agent allow all
 
 # Buffering & Logging
-access_log daemon:/var/log/squid/access.log buffer-size=64KB squid
+access_log daemon:/var/log/squid/access.log logformat=squid buffer-size=64KB
 cache_log /var/log/squid/cache.log
 maximum_object_size 256 MB
 cache_dir ufs /var/spool/squid 1000 16 256
