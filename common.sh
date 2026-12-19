@@ -60,6 +60,10 @@ print_error() {
 # Error Handler
 check_result() {
     local status=$?
+    if [[ "${1:-}" =~ ^[0-9]+$ ]]; then
+        status="$1"
+        shift
+    fi
     local success_msg="$1"
     local error_msg="$2"
     local allow_fail="${3:-false}"

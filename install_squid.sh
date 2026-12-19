@@ -35,14 +35,12 @@ cache_replacement_policy heap LFUDA
 memory_replacement_policy heap GDSF
 client_db off
 half_closed_clients off
-persistent_connection_after_authorization on
 pconn_timeout 120 seconds
 read_timeout 60 seconds
 request_timeout 30 seconds
 
 # DNS & Resolution Tuning
 dns_nameservers 1.1.1.1 8.8.8.8 9.9.9.9
-dns_v4_first on
 dns_timeout 5 seconds
 dns_defnames off
 ipcache_size 10240
@@ -51,7 +49,7 @@ ipcache_high 95
 fqdncache_size 10240
 
 # Logging (Buffered for high performance)
-access_log daemon:/var/log/squid/access.log squid buffer-size=64KB
+access_log daemon:/var/log/squid/access.log buffer-size=64KB squid
 cache_log /var/log/squid/cache.log
 logfile_rotate 10
 
@@ -87,10 +85,18 @@ EOF
         ensure_htpasswd
         init_passwd_file
         
-        # Check htpasswd path
-        local auth_param="/usr/lib/squid/basic_ncsa_auth"
-        if [[ -f "/usr/lib64/squid/basic_ncsa_auth" ]]; then
+        # Check basic_ncsa_auth path
+        local auth_param=""
+        if [[ -x "/usr/lib64/squid/basic_ncsa_auth" ]]; then
             auth_param="/usr/lib64/squid/basic_ncsa_auth"
+        elif [[ -x "/usr/lib/squid/basic_ncsa_auth" ]]; then
+            auth_param="/usr/lib/squid/basic_ncsa_auth"
+        else
+            auth_param=$(find /usr -name "basic_ncsa_auth" -type f -executable 2>/dev/null | head -n1)
+        fi
+        if [[ -z "$auth_param" ]]; then
+            print_error "basic_ncsa_auth helper not found. Cannot configure Squid authentication."
+            return 1
         fi
         
         cat >> "$config_file" << EOF
@@ -183,24 +189,44 @@ install_squid() {
     install_packages squid curl net-tools tar wget
     
     # Configure
-    generate_squid_conf "$auth"
+    if ! generate_squid_conf "$auth"; then
+        print_error "Failed to generate Squid configuration."
+        return 1
+    fi
+    
+    # Ensure default user exists before starting Squid
+    if [[ "$auth" == "true" ]]; then
+        print_info "Setting up default user (rooot)..."
+        add_user "rooot" "aaaa5555"
+    fi
+    
+    # Validate config syntax before restart
+    print_info "Validating Squid configuration..."
+    if ! squid -k parse >/tmp/squid-parse.log 2>&1; then
+        print_error "Squid configuration validation failed:"
+        tail -n 25 /tmp/squid-parse.log 2>/dev/null || true
+        rm -f /tmp/squid-parse.log
+        return 1
+    fi
+    rm -f /tmp/squid-parse.log
     
     # Firewall
     configure_firewall 8888
     
     # Service
     print_info "Restarting and enabling Squid..."
-    systemctl enable squid >/dev/null 2>&1
-    systemctl restart squid >/dev/null 2>&1
+    systemctl enable squid >/dev/null 2>&1 || true
+    systemctl restart squid >/dev/null 2>&1 || true
     
-    check_result $? "Squid started successfully" "Failed to start Squid" true
-    
-    if [[ "$auth" == "true" ]]; then
-        print_info "Setting up default user (rooot)..."
-        add_user "rooot" "aaaa5555"
+    if systemctl is-active squid &>/dev/null; then
+        print_success "Squid started successfully"
+        print_success "Squid installation completed!"
+        return 0
+    else
+        print_error "Failed to start Squid"
+        journalctl -u squid --no-pager -n 25 2>/dev/null || true
+        return 1
     fi
-    
-    print_success "Squid installation completed!"
 }
 
 # Allow script to be run directly or sourced

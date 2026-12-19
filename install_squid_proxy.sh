@@ -248,7 +248,6 @@ create_squid_config() {
 ${http_port_config}
 # Prevent redirects - use IP from connection
 visible_hostname $(hostname -f 2>/dev/null || echo "squid-proxy")
-dns_v4_first on
 # Disable redirects to ensure each IP works independently
 follow_x_forwarded_for deny all
 

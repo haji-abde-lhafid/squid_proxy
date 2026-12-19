@@ -12,50 +12,64 @@ systemctl status squid --no-pager -l | head -20
 echo "📖 Checking Squid logs..."
 journalctl -u squid --no-pager -n 20
 
-# Check configuration syntax
+# Check configuration syntax (do not abort before applying fixes)
 echo "🔍 Checking configuration syntax..."
-squid -k parse
+squid -k parse || true
 
 # Common fixes
 echo "🛠️  Applying common fixes..."
 
-# 1. Fix password file path in config
-echo "Fixing password file path..."
-if grep -q "/usr/lib64/squid/basic_ncsa_auth" /etc/squid/squid.conf; then
-    # Test which path exists
-    if [ -f "/usr/lib64/squid/basic_ncsa_auth" ]; then
-        echo "Using /usr/lib64/squid/basic_ncsa_auth"
-    elif [ -f "/usr/lib/squid/basic_ncsa_auth" ]; then
-        sed -i 's|/usr/lib64/squid/basic_ncsa_auth|/usr/lib/squid/basic_ncsa_auth|g' /etc/squid/squid.conf
-        echo "Updated to /usr/lib/squid/basic_ncsa_auth"
-    else
-        echo "❌ basic_ncsa_auth not found, installing required packages..."
-        # Install required packages
-        if command -v dnf &> /dev/null; then
-            dnf install -y squid-helpers
-        elif command -v yum &> /dev/null; then
-            yum install -y squid-helpers
-        fi
+# 1. Detect basic_ncsa_auth path and password file
+AUTH_HELPER=""
+if [ -x "/usr/lib64/squid/basic_ncsa_auth" ]; then
+    AUTH_HELPER="/usr/lib64/squid/basic_ncsa_auth"
+elif [ -x "/usr/lib/squid/basic_ncsa_auth" ]; then
+    AUTH_HELPER="/usr/lib/squid/basic_ncsa_auth"
+else
+    echo "❌ basic_ncsa_auth not found, installing required packages..."
+    if command -v dnf &> /dev/null; then
+        dnf install -y squid || true
+    elif command -v yum &> /dev/null; then
+        yum install -y squid || true
     fi
+    AUTH_HELPER=$(find /usr -name "basic_ncsa_auth" -type f -executable 2>/dev/null | head -n1 || true)
 fi
+
+if [ -z "$AUTH_HELPER" ]; then
+    echo "❌ Unable to locate basic_ncsa_auth helper."
+    exit 1
+fi
+echo "Using auth helper: $AUTH_HELPER"
+
+PASSWD_PATH="/etc/squid/passwd"
+if [ ! -f "$PASSWD_PATH" ] && [ -f "/etc/squid/passwords" ]; then
+    PASSWD_PATH="/etc/squid/passwords"
+fi
+echo "Using password file: $PASSWD_PATH"
 
 # 2. Fix permissions
 echo "🔐 Fixing permissions..."
-chown squid:squid /etc/squid/passwords
-chmod 600 /etc/squid/passwords
-chown squid:squid /var/spool/squid
-chmod 755 /var/spool/squid
+if [ -f "$PASSWD_PATH" ]; then
+    chown squid:squid "$PASSWD_PATH" 2>/dev/null || chown proxy:proxy "$PASSWD_PATH" 2>/dev/null || true
+    chmod 640 "$PASSWD_PATH"
+fi
+if [ -d /var/spool/squid ]; then
+    chown squid:squid /var/spool/squid 2>/dev/null || chown proxy:proxy /var/spool/squid 2>/dev/null || true
+    chmod 755 /var/spool/squid
+fi
 
 # 3. Create minimal working config as backup
 echo "📝 Creating minimal configuration..."
-cp /etc/squid/squid.conf /etc/squid/squid.conf.backup2
+if [ -f /etc/squid/squid.conf ]; then
+    cp /etc/squid/squid.conf /etc/squid/squid.conf.backup2
+fi
 
-cat > /etc/squid/squid_minimal.conf << 'EOF'
+cat > /etc/squid/squid_minimal.conf << EOF
 http_port 8888
 visible_hostname squid-proxy
 
 # Minimal auth config
-auth_param basic program /usr/lib/squid/basic_ncsa_auth /etc/squid/passwords
+auth_param basic program ${AUTH_HELPER} ${PASSWD_PATH}
 auth_param basic realm "Squid Proxy"
 acl authenticated proxy_auth REQUIRED
 http_access allow authenticated
@@ -64,20 +78,20 @@ http_access deny all
 # Basic settings
 forwarded_for delete
 via off
-dns_v4_first on
 EOF
 
 # 4. Test with minimal config first
 echo "🧪 Testing with minimal configuration..."
 cp /etc/squid/squid_minimal.conf /etc/squid/squid.conf
+squid -k parse
 
 # 5. Reinitialize cache
 echo "🗂️  Reinitializing cache..."
-squid -z
+squid -z 2>/dev/null || true
 
-# 6. Start Squid
+# 6. Restart Squid
 echo "🚀 Starting Squid..."
-systemctl start squid
+systemctl restart squid || true
 
 if systemctl is-active --quiet squid; then
     echo "✅ Squid started successfully!"

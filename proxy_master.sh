@@ -245,7 +245,6 @@ install_squid_conf() {
 # ============================================================
 
 visible_hostname $(hostname -f 2>/dev/null || echo "proxy-master")
-dns_v4_first on
 dns_nameservers 1.1.1.1 8.8.8.8
 ipcache_size 10240
 ipcache_low 90
