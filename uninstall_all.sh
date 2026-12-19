@@ -40,14 +40,38 @@ uninstall_all_proxies() {
     rm -f /usr/local/bin/microsocks /usr/bin/microsocks
     rm -f /etc/systemd/system/microsocks.service
     rm -f /etc/sockd.conf /etc/danted.conf /etc/pam.d/sockd /etc/pam.d/danted /var/log/danted.log /var/run/danted
-    rm -f /etc/sysctl.d/99-proxy-performance.conf
+    rm -f /etc/sysctl.d/99-proxy-performance.conf /etc/sysctl.d/99-proxy-optimize.conf
     
     systemctl daemon-reload
 
     print_info "Closing firewall ports (8888, 1080, 3128)..."
-    close_firewall "8888"
-    close_firewall "1080"
-    close_firewall "3128"
+    local ports=("8888" "1080" "3128")
+    if command -v ufw &>/dev/null && ufw status | grep -qi "active"; then
+        for port in "${ports[@]}"; do
+            ufw delete allow "${port}/tcp" >/dev/null 2>&1 || true
+            ufw delete allow "${port}/udp" >/dev/null 2>&1 || true
+        done
+    elif command -v firewall-cmd &>/dev/null && systemctl is-active firewalld &>/dev/null; then
+        for port in "${ports[@]}"; do
+            firewall-cmd --permanent --remove-port="${port}/tcp" >/dev/null 2>&1 || true
+            firewall-cmd --permanent --remove-port="${port}/udp" >/dev/null 2>&1 || true
+        done
+        firewall-cmd --reload >/dev/null 2>&1 || true
+    elif command -v iptables &>/dev/null; then
+        for port in "${ports[@]}"; do
+            while iptables -C INPUT -p tcp --dport "$port" -j ACCEPT 2>/dev/null; do
+                iptables -D INPUT -p tcp --dport "$port" -j ACCEPT 2>/dev/null || break
+            done
+            while iptables -C INPUT -p udp --dport "$port" -j ACCEPT 2>/dev/null; do
+                iptables -D INPUT -p udp --dport "$port" -j ACCEPT 2>/dev/null || break
+            done
+        done
+        if command -v netfilter-persistent &>/dev/null; then
+            netfilter-persistent save >/dev/null 2>&1 || true
+        elif command -v iptables-save &>/dev/null; then
+            iptables-save > /etc/sysconfig/iptables 2>/dev/null || true
+        fi
+    fi
 
     echo ""
     echo -e "${GREEN}${BOLD}==================================================${NC}"

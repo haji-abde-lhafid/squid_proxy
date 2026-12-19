@@ -150,10 +150,24 @@ configure_firewall() {
 close_firewall() {
     local port="$1"
     if command -v ufw &>/dev/null && ufw status | grep -qi "active"; then
-        ufw delete allow "${port}/tcp" >/dev/null 2>&1
+        ufw delete allow "${port}/tcp" >/dev/null 2>&1 || true
+        ufw delete allow "${port}/udp" >/dev/null 2>&1 || true
     elif command -v firewall-cmd &>/dev/null && systemctl is-active firewalld &>/dev/null; then
-        firewall-cmd --permanent --remove-port="${port}/tcp" >/dev/null 2>&1
-        firewall-cmd --reload >/dev/null 2>&1
+        firewall-cmd --permanent --remove-port="${port}/tcp" >/dev/null 2>&1 || true
+        firewall-cmd --permanent --remove-port="${port}/udp" >/dev/null 2>&1 || true
+        firewall-cmd --reload >/dev/null 2>&1 || true
+    elif command -v iptables &>/dev/null; then
+        while iptables -C INPUT -p tcp --dport "$port" -j ACCEPT 2>/dev/null; do
+            iptables -D INPUT -p tcp --dport "$port" -j ACCEPT 2>/dev/null || break
+        done
+        while iptables -C INPUT -p udp --dport "$port" -j ACCEPT 2>/dev/null; do
+            iptables -D INPUT -p udp --dport "$port" -j ACCEPT 2>/dev/null || break
+        done
+        if command -v netfilter-persistent &>/dev/null; then
+            netfilter-persistent save >/dev/null 2>&1 || true
+        elif command -v iptables-save &>/dev/null; then
+            iptables-save > /etc/sysconfig/iptables 2>/dev/null || true
+        fi
     fi
 }
 
